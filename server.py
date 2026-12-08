@@ -19,6 +19,7 @@ from flask import Flask, Response, jsonify, request, send_from_directory
 
 import game
 from curriculum import PATTERN_BY_ID, PATTERNS, PROBLEM_BY_ID
+from lessons import LESSONS, quiz_count
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -36,6 +37,7 @@ def load_dotenv(path):
 
 
 load_dotenv(os.path.join(HERE, ".env"))
+os.environ.setdefault("FLASK_SKIP_DOTENV", "1")  # we read .env ourselves; silences Flask's python-dotenv tip
 SAVE_PATH = os.environ.get("PYQUEST_SAVE", os.path.join(HERE, "save.json"))
 CHAT_PATH = os.environ.get("PYQUEST_CHATS", os.path.join(HERE, "chats.json"))
 # Free-tier Gemini models, best first. When one is overloaded, out of free quota or slow, the
@@ -296,6 +298,23 @@ def chat_reset(pid):
     return jsonify(ok=True)
 
 
+LOCK_MESSAGES = {
+    "lesson": "Finish the Training this quest needs first: it teaches the technique it uses.",
+    "order": "Quests follow the NeetCode roadmap. Solve the earlier quests in this region first.",
+}
+
+
+def check_open(s, pid, boss=False):
+    """Server-side guard so quests can't be started out of roadmap order."""
+    if boss:
+        if not game.pattern_status(s, PROBLEM_BY_ID[pid]["pattern"])["cleared"]:
+            raise ValueError("The Guardian only appears once this region is cleared.")
+        return
+    why = game.quest_lock(s, pid)
+    if why:
+        raise ValueError(LOCK_MESSAGES[why])
+
+
 @app.post("/api/chat/<int:pid>")
 def chat(pid):
     body = request.json or {}
@@ -308,6 +327,7 @@ def chat(pid):
     try:
         with lock:
             s = load_state()
+            check_open(s, pid, boss)
             if action == "hint":
                 game.use_hint(s, pid, boss=boss)
             elif action == "reveal":
@@ -451,13 +471,70 @@ def judge(prob, code, t, sp):
     return generate_json(prompt, JUDGE_SCHEMA, thinking="MEDIUM")
 
 
+# ---------------- Routes: Training lessons ----------------
+
+@app.get("/api/lesson/<lesson_id>")
+def lesson(lesson_id):
+    if lesson_id not in LESSONS:
+        return jsonify(error="No such lesson."), 404
+    return jsonify(id=lesson_id, **LESSONS[lesson_id])
+
+
+@app.post("/api/lesson/<lesson_id>/complete")
+def lesson_complete(lesson_id):
+    if lesson_id not in LESSONS:
+        return jsonify(error="No such lesson."), 404
+    b = request.json or {}
+    total = quiz_count(lesson_id)
+    return jsonify(mutate(lambda s: game.complete_lesson(s, lesson_id, today(), int(b.get("correct", 0)), total)))
+
+
+TEACH_SCHEMA = {
+    "type": "object",
+    "properties": {"verdict": {"type": "string", "enum": ["nailed", "close", "missing"]},
+                   "feedback": {"type": "string"}},
+    "required": ["verdict", "feedback"],
+    "additionalProperties": False,
+}
+
+
+@app.post("/api/teach")
+def teach_back():
+    """'Explain it back': the student restates the idea; the Oracle checks it against the model answer."""
+    b = request.json or {}
+    lid, text = b.get("lesson"), (b.get("text") or "").strip()[:1500]
+    if lid not in LESSONS or not text:
+        return jsonify(error="Write a sentence or two first."), 400
+    step = next(s for s in LESSONS[lid]["steps"] if s["type"] == "teach")
+    if not AI_ON:
+        return jsonify(verdict=None, feedback="The Oracle is asleep (no API key). Compare your answer with the model answer.",
+                       model=step["model"])
+    try:
+        d = generate_json(
+            f"A first-year CS student just finished a lesson on '{LESSONS[lid]['title']}' and was asked: "
+            f"\"{step['q']}\"\nModel answer: {step['model']}\nStudent answer: {text}\n\n"
+            "verdict: 'nailed' if the student's answer captures the key idea (wording can differ), 'close' if partly "
+            "right, 'missing' if it misses the key idea. feedback: under 40 words, plain and encouraging; say what "
+            "they got right and the one thing to add or fix. No LaTeX.", TEACH_SCHEMA, thinking="LOW")
+    except Exception as e:
+        return jsonify(verdict=None, feedback=f"{friendly_error(e)} Compare with the model answer.", model=step["model"])
+    return jsonify(verdict=d.get("verdict"), feedback=d.get("feedback", ""), model=step["model"])
+
+
 @app.post("/api/accept")
 def accept():
     """Award XP instantly; the (slow) code review is a separate call so the reward never waits on the model."""
     b = request.json or {}
     pid = int(b["problem_id"])
     boss = bool(b.get("boss"))
-    result = mutate(lambda s: game.record_accept(s, pid, today(), boss=boss))
+
+    def act(s):
+        check_open(s, pid, boss)
+        return game.record_accept(s, pid, today(), boss=boss)
+    try:
+        result = mutate(act)
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
     result["review_pending"] = bool(AI_ON and result.get("counted") and (b.get("code") or "").strip())
     if (b.get("code") or "").strip() and not AI_ON:
         result["review_error"] = "Code review needs a GEMINI_API_KEY; no complexity bonus offline."

@@ -48,8 +48,9 @@ paste anything private into the Oracle. Your progress (`save.json`) stays on you
 
 | Thing | What it is |
 |---|---|
+| **Training** | Before your first quest you take a short Big-O prologue, and every region opens with a hands-on lesson: step-by-step animations of the pattern, quick quizzes (predict the output, fill the blank, pick the Big-O) and a "teach it back" question the Oracle checks. Each region also has advanced-technique lessons (monotonic stacks, union-find, interval DP, and more) that unlock right before the first quest that needs them, so every Easy, Medium and Hard quest is taught before you face it. |
 | **Regions** | One per NeetCode pattern. Roads follow the NeetCode roadmap, and a region unlocks when its prerequisites are cleared. |
-| **Quests** | Real LeetCode problems. Solve them on LeetCode in Python, then press **ACCEPTED!** LeetCode is the judge. |
+| **Quests** | Real LeetCode problems, unlocked one at a time in NeetCode 150 order (Premium problems never block the road). Solve them on LeetCode in Python, then press **ACCEPTED!** LeetCode is the judge. |
 | **Oracle** | Gemini as a Socratic tutor. It won't hand you the answer. Paste failing tests to get your bug diagnosed. |
 | **Hints** | 3 per quest, each -30% XP. After 3 you may Reveal, but XP only counts after a blank-editor re-solve the next day. |
 | **Clear** | 3 solves in a region. This opens the roads beyond and summons the region's **Guardian** (no hints, x2 XP). |
@@ -86,6 +87,7 @@ Keys: **N** next quest, arrow keys / WASD to walk, **B** spellbook, **J** journe
 ## Files
 
 - `curriculum.py`: the 150 problems, roadmap graph, spells, tells, offline ambush prompts
+- `lessons.py`: the Training lessons (prologue, a basics lesson per region, and advanced-technique lessons placed before the quests that need them); every predict-the-output quiz is verified by the tests
 - `game.py`: XP / levels / unlocks / spaced repetition / mastery
 - `server.py`: Flask API and Gemini calls (tutor chat, code review, ambush generation)
 - `static/`: canvas pixel world (`world.js`, `sprites.js`), UI (`ui.js`), chiptune SFX (`audio.js`)

@@ -106,7 +106,7 @@
   function nextQuest() {
     const open = (id) => { const p = pat(id); return p && p.unlocked; };
     const firstUnsolved = (id) => {
-      const qs = V.problems.filter((q) => q.pattern === id && !q.solves && !(q.resolve_due && q.resolve_due > V.today));
+      const qs = V.problems.filter((q) => q.pattern === id && !q.solves && q.lock !== "order" && !(q.resolve_due && q.resolve_due > V.today));
       return qs.find((q) => !q.premium) || qs[0];
     };
     // Prefer finishing the region you're in, then the next uncleared region, then anything left.
@@ -121,18 +121,35 @@
   }
   const solvedToday = () => V.log.filter((l) => l.type === "accept" && l.date === V.today).length;
 
+  const lessonDone = (id) => !!(V.lessons && V.lessons[id]);
+  // The first quest still ahead in a region (unsolved and not waiting on an earlier quest).
+  const regionFront = (id) => V.problems.find((x) => x.pattern === id && !x.solves && x.lock !== "order");
+  // The lesson standing between the player and a quest: the prologue, the region's basics, then any advanced
+  // technique lesson placed before it. The engine computes it per quest as `need`.
+  const questNeed = (q) => (q && q.lock === "lesson" ? q.need : null);
+  const lessonNeeded = (patternId) => questNeed(regionFront(patternId));
+
   function goNext() {
     if (V.reviews_due.length) { ambushModal(); return; }
     const q = nextQuest();
     if (!q) { toast("Every open quest is solved. Face a Guardian or run a practice duel!"); return; }
-    if (q.pattern === World.playerAt) { openQuest(q.id, false); return; }
-    pendingQuest = q.id; World.walkTo(q.pattern);
+    if (q.pattern !== World.playerAt) { pendingQuest = q.id; World.walkTo(q.pattern); return; }
+    startQuestFlow(q);
+  }
+  function startQuestFlow(q) {
+    const need = questNeed(q);
+    if (need) lessonModal(need, goNext, q.pattern);   // train first; afterwards continue along the roadmap
+    else openQuest(q.id, false);
   }
 
+  function nextLabel() {
+    const q = nextQuest();
+    return questNeed(q) ? "▶ START TRAINING" : "▶ NEXT QUEST";
+  }
   function dailyCard() {
     const n = solvedToday(), due = V.reviews_due.length, done = n >= 1 && !due;
     return `<div class="card daily ${done ? "ok" : ""}"><div class="row spread"><h3>TODAY'S GOAL</h3>
-      <button class="gold" id="go-next">${due ? "FIGHT BUGS" : "▶ NEXT QUEST"}</button></div>
+      <button class="gold" id="go-next">${due ? "FIGHT BUGS" : nextLabel()}</button></div>
       <div class="check ${n >= 1 ? "ok" : ""}"><span class="box">${n >= 1 ? "■" : "□"}</span>Solve 1 quest (${Math.min(n, 1)}/1)</div>
       <div class="check ${!due ? "ok" : ""}"><span class="box">${!due ? "■" : "□"}</span>${due ? `Beat ${due} due Ambush${due > 1 ? "es" : ""}` : "No Ambushes due"}</div>
       ${done ? `<div class="note">Done for today. Come back tomorrow to keep your ${V.player.streak}-day streak.${n < 3 ? " Or keep going!" : ""}</div>` : ""}</div>`;
@@ -140,10 +157,48 @@
 
   // ---------- panel: location ----------
   function questRow(p, next) {
-    const st = p.solves ? `<span class="status done">✓</span>` : (p.hints || p.revealed) ? `<span class="status wip">◐</span>` : `<span class="status">·</span>`;
-    return `<button class="quest" data-pid="${p.id}">${st}<span class="diff ${p.diff}">${p.diff}</span>
-      <span class="title">${esc(p.title)}${next ? ` <span class="next-tag">▶ NEXT</span>` : ""}</span><span class="num">#${p.id}${p.premium ? " ★P" : ""}</span></button>`;
+    const st = p.solves ? `<span class="status done">✓</span>` : (p.hints || p.revealed) ? `<span class="status wip">◐</span>`
+      : p.lock ? `<span class="status lock">▪</span>` : `<span class="status">·</span>`;
+    const tag = next && !p.lock ? ` <span class="next-tag">▶ NEXT</span>` : p.lock === "lesson" ? ` <span class="lock-tag">TRAIN FIRST</span>`
+      : p.lock === "order" ? ` <span class="lock-tag">LOCKED</span>` : "";
+    return `<button class="quest ${p.lock ? "locked" : ""}" data-pid="${p.id}">${st}<span class="diff ${p.diff}">${p.diff}</span>
+      <span class="title">${esc(p.title)}${tag}</span><span class="num">#${p.id}${p.premium ? " ★P" : ""}</span></button>`;
   }
+  function onQuestClick(pid) {
+    const q = prob(pid);
+    if (q.lock === "lesson") { lessonModal(q.need, () => onQuestClick(pid), q.pattern); return; }
+    if (q.lock === "order") {
+      const before = V.problems.filter((x) => x.pattern === q.pattern && !x.solves && !x.revealed && !x.premium && x.lock !== "order")[0];
+      Sfx.hit(); toast(`Quests follow the NeetCode roadmap. Solve <b>${esc(before ? before.title : "the earlier quests")}</b> first.`);
+      return;
+    }
+    openQuest(pid, false);
+  }
+  // Train whatever the next quest here needs, then open it.
+  function continueRegion(id) {
+    const need = lessonNeeded(id);
+    if (need) { lessonModal(need, () => continueRegion(id), id); return; }
+    const q = V.problems.find((x) => x.pattern === id && !x.solves && !x.lock);
+    if (q) openQuest(q.id, false); else renderLocation(id);
+  }
+  // Every lesson in a region: done (stars + review), needed now, or coming up before a later quest.
+  function trainingCard(id) {
+    const need = lessonNeeded(id), p = pat(id);
+    const head = need ? `<div class="sage-row"><span class="sage-slot"></span><div>
+        <h3>TRAINING GROUNDS</h3><p>${need === "prologue" ? "Before your first quest: a 3-minute lesson on <b>Big-O</b>, the speed rule every quest is judged by."
+          : need === id ? `Learn <b>${esc(p.name)}</b> before your first quest here: a short, hands-on lesson with step-by-step animations and quick quizzes.`
+          : `The next quest needs a new technique. Learn it first: <b>${esc(V.lesson_info[need].title)}</b>.`}</p>
+        <button class="primary" id="train">▶ START TRAINING</button></div></div>` : `<h3>TRAINING GROUNDS</h3>`;
+    const rows = p.lesson_ids.map((lid) => {
+      const L = V.lessons[lid], info = V.lesson_info[lid], before = prob(info.before);
+      const right = L ? `${stars(L.best, L.total)} <button data-lesson="${lid}">REVIEW</button>`
+        : lid === need ? `<span class="lock-tag">NEEDED NOW</span>`
+        : `<span class="note">before #${before.id}</span> <button data-lesson="${lid}">EARLY</button>`;
+      return `<div class="row spread lesson-row"><span>${L ? "■" : "□"} ${esc(info.title)}</span><span>${right}</span></div>`;
+    }).join("");
+    return `<div class="card training">${head}${rows}</div>`;
+  }
+  const stars = (c, t) => { const n = t ? (c >= t ? 3 : c / t >= 0.6 ? 2 : 1) : 3; return `<span class="stars">${"★".repeat(n)}${"☆".repeat(3 - n)}</span>`; };
 
   function renderLocation(id) {
     quest = null; stopFocus();
@@ -156,8 +211,9 @@
       body += due ? `<div class="card"><div class="row spread"><span>A <b>Bug</b> lurks here! Time to review this pattern.</span>
         <button class="danger" id="fight">FIGHT</button></div></div>` : "";
       const nq = nextQuest();
-      body = dailyCard() + body;
+      body = dailyCard() + body + trainingCard(id);
       body += probs.map((q) => questRow(q, nq && nq.id === q.id)).join("");
+      body += `<p class="note">Quests unlock one by one in NeetCode 150 order. Premium (★P) quests never block the road.</p>`;
       if (p.cleared) {
         body += `<div class="card boss"><h3>GUARDIAN ${p.boss_defeated ? "· DEFEATED ✓" : ""}</h3>
           <p>${esc(boss.title)} <span class="diff ${boss.diff}">${boss.diff}</span></p>
@@ -185,7 +241,10 @@
         <div class="tabs">${[["quests", "QUESTS"], ["spells", "SPELLS"], ["tells", "TELLS"]].map(([k, l]) => `<button data-tab="${k}" class="${tab === k ? "on" : ""}">${l}</button>`).join("")}</div>
         ${body}</div>`;
     $("#panel").querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => { tab = b.dataset.tab; Sfx.select(); renderLocation(id); });
-    $("#panel").querySelectorAll("[data-pid]").forEach((b) => b.onclick = () => openQuest(+b.dataset.pid, false));
+    $("#panel").querySelectorAll("[data-pid]").forEach((b) => b.onclick = () => onQuestClick(+b.dataset.pid));
+    if ($("#train")) $("#train").onclick = () => continueRegion(id);
+    $("#panel").querySelectorAll("[data-lesson]").forEach((b) => b.onclick = () => lessonModal(b.dataset.lesson, null));
+    const slot = $("#panel .sage-slot"); if (slot) slot.appendChild(sageCanvas(4));
     if ($("#boss")) $("#boss").onclick = () => openQuest(p.boss, true);
     if ($("#fight")) $("#fight").onclick = () => ambushModal(id);
     if ($("#practice")) $("#practice").onclick = () => ambushModal(id);
@@ -318,13 +377,16 @@
   }
 
   // ---------- modals ----------
-  function modal(html, onMount) {
+  let lessonOpen = false;
+  function modal(html, onMount, wide = false) {
+    lessonOpen = false;
+    $("#modal-box").classList.toggle("wide", wide);
     $("#modal-box").innerHTML = html; $("#modal").classList.remove("hidden");
     if (onMount) onMount($("#modal-box"));
     const f = $("#modal-box").querySelector("input, textarea, button"); if (f) f.focus();
   }
   function closeModal() { $("#modal").classList.add("hidden"); if (ambushTimer) { clearInterval(ambushTimer); ambushTimer = null; } }
-  $("#modal").addEventListener("mousedown", (e) => { if (e.target.id === "modal" && !ambushTimer) closeModal(); });
+  $("#modal").addEventListener("mousedown", (e) => { if (e.target.id === "modal" && !ambushTimer && !lessonOpen) closeModal(); });
 
   function confirmModal(title, text, okLabel, onOk) {
     modal(`<h2>${esc(title)}</h2><p>${esc(text)}</p><div class="row" style="justify-content:flex-end">
@@ -473,6 +535,157 @@ class Solution: ..."></textarea>
     });
   }
 
+  // ---------- training lessons ----------
+  function sageCanvas(scale = 5) {
+    const sp = Sprites.get("sage"), c = document.createElement("canvas");
+    c.width = sp.width * scale; c.height = sp.height * scale; c.className = "sage";
+    const g = c.getContext("2d"); g.imageSmoothingEnabled = false; g.drawImage(sp, 0, 0, c.width, c.height);
+    return c;
+  }
+  function shuffled(n) {
+    const a = [...Array(n).keys()];
+    for (let i = n - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+    return a;
+  }
+
+  // One frame of a step-through animation: an array, linked list, grid or tree, plus pointers and a memory box.
+  function frameHTML(f) {
+    const on = (i) => f.hi.includes(i);
+    const cell = (v, hi, extra = "") => `<div class="cell ${hi ? "hi" : ""} ${v === null || v === undefined ? "empty" : ""} ${extra}">${v === null || v === undefined ? "" : esc(v)}</div>`;
+    let viz = "";
+    if (f.kind === "grid") {
+      viz = `<div class="grid-viz">${f.cells.map((row, r) => `<div class="grow-row">${row.map((v, c) =>
+        cell(v, f.hi.some(([a, b]) => a === r && b === c), v === 0 ? "water" : "")).join("")}</div>`).join("")}</div>`;
+    } else if (f.kind === "tree") {
+      const rows = [];
+      for (let d = 0, start = 0; start < f.cells.length; d++, start = 2 ** d - 1) {
+        const width = 2 ** d, out = [];
+        for (let i = start; i < start + width; i++) out.push(i < f.cells.length ? cell(f.cells[i], on(i)) : cell(null, false));
+        rows.push(`<div class="tree-row">${out.join("")}</div>`);
+      }
+      viz = `<div class="tree-viz">${rows.join("")}</div>`;
+    } else {
+      const ptrs = (i) => Object.entries(f.ptr).filter(([, v]) => v === i).map(([k]) => k).join(" ");
+      viz = `<div class="arr-viz ${f.kind === "list" ? "linked" : ""}">${f.cells.map((v, i) =>
+        `<div class="slot">${cell(v, on(i))}<div class="ptr">${esc(ptrs(i))}</div><div class="idx">${f.kind === "list" ? "" : i}</div></div>`)
+        .join(f.kind === "list" ? `<div class="arrow">→</div>` : "")}</div>`;
+    }
+    const mem = f.mem ? `<div class="mem"><span class="pix">${esc(f.mem.label)}</span>${f.mem.items.map((x) => `<span class="mem-item">${esc(x)}</span>`).join("")}</div>` : "";
+    return `<div class="viz">${viz}${mem}</div><div class="bubble">${inline(f.note)}</div>`;
+  }
+
+  // `after` runs when the player presses the big button at the end; `target` is the region they're heading to.
+  async function lessonModal(lessonId, after, target) {
+    let L;
+    try { L = await api(`/api/lesson/${lessonId}`); } catch (e) { toast(esc(e.message)); return; }
+    Sfx.select();
+    const steps = L.steps, quizTotal = steps.filter((x) => x.type === "choice").length;
+    const order = steps.map((x) => (x.type === "choice" ? shuffled(x.options.length) : null));
+    const st = steps.map(() => ({ frame: 0, solved: false, firstTry: null, wrong: [], teach: null }));
+    let i = 0;
+    const correct = () => st.filter((x) => x.firstTry === true).length;
+    const ready = (k) => { const x = steps[k]; return x.type === "read" || x.type === "teach" || (x.type === "trace" ? st[k].frame === x.frames.length - 1 : st[k].solved); };
+
+    function draw() {
+      const x = steps[i], S = st[i];
+      const pips = steps.map((y, k) => `<span class="lpip ${k < i ? "done" : k === i ? "now" : ""} ${y.type}"></span>`).join("");
+      let body = "";
+      if (x.type === "read") {
+        body = `<div class="sage-row"><span class="sage-slot"></span><div class="bubble big"><h3>${esc(x.title)}</h3>${md(x.text)}
+          ${x.code ? `<pre><code>${esc(x.code)}</code></pre>` : ""}</div></div>`;
+      } else if (x.type === "trace") {
+        body = `<h3>WATCH IT WORK · ${esc(x.title)}</h3>${x.intro ? `<p class="note">${inline(x.intro)}</p>` : ""}
+          ${frameHTML(x.frames[S.frame])}
+          <div class="row trace-ctl"><button id="t-back" ${S.frame ? "" : "disabled"}>◀ BACK</button>
+            <span class="note">step ${S.frame + 1} / ${x.frames.length}</span>
+            <button class="gold" id="t-step" ${S.frame < x.frames.length - 1 ? "" : "disabled"}>STEP ▶</button></div>`;
+      } else if (x.type === "choice") {
+        const code = x.code ? esc(x.code).replace("___", `<span class="blank">${S.solved && x.code.includes("___") ? esc(x.options[x.answer]) : "___"}</span>`) : "";
+        body = `<h3>QUICK QUIZ</h3><p class="q">${inline(x.q)}</p>${code ? `<pre><code>${code}</code></pre>` : ""}
+          <div class="opts">${order[i].map((k) => `<button data-k="${k}" class="${S.solved && k === x.answer ? "right" : S.wrong.includes(k) ? "wrong" : ""}"
+            ${S.solved || S.wrong.includes(k) ? "disabled" : ""}>${esc(x.options[k])}</button>`).join("")}</div>
+          <div id="q-fb">${S.solved ? `<div class="bubble ok">${S.firstTry ? "<b>First try! ★</b> " : "<b>Got it.</b> "}${inline(x.explain)}</div>`
+            : S.wrong.length ? `<div class="bubble bad">Not quite. Think it through and try another.</div>` : ""}</div>`;
+      } else {
+        const T = S.teach;
+        body = `<h3>TEACH IT BACK</h3><div class="sage-row"><span class="sage-slot"></span><div class="bubble big">
+          <p>Explaining an idea in your own words is the fastest way to make it stick.</p><p class="q">${inline(x.q)}</p></div></div>
+          <textarea id="tb-text" rows="3" placeholder="One or two sentences, in your own words..." ${T ? "disabled" : ""}>${T ? esc(T.text) : ""}</textarea>
+          ${T ? `${T.pending ? `<div class="bubble"><span class="typing">The Oracle is reading your answer. Compare yours with the Sage's meanwhile</span></div>` : ""}
+            ${T.verdict ? `<div class="verdict ${T.verdict}">${{ nailed: "NAILED IT ★", close: "ALMOST", missing: "NOT YET" }[T.verdict]}</div>` : ""}
+            ${T.feedback ? `<div class="bubble">${inline(T.feedback)}</div>` : ""}
+            <div class="card"><h3>SAGE'S ANSWER</h3><p>${inline(x.model)}</p></div>`
+          : `<div class="row" style="justify-content:flex-end;margin-top:8px"><button id="tb-skip">SKIP</button>
+            <button class="primary" id="tb-check">${V.ai ? "CHECK WITH THE ORACLE" : "SHOW THE ANSWER"}</button></div>`}`;
+      }
+      const last = i === steps.length - 1;
+      modal(`<div class="lesson-head"><div class="row spread"><h2>${esc(L.title)}</h2><button id="l-quit">QUIT</button></div>
+          <div class="note">${esc(L.goal)}</div><div class="lpips">${pips}</div></div>
+        <div class="lesson-body">${body}</div>
+        <div class="row lesson-foot"><button id="l-prev" ${i ? "" : "disabled"}>◀ PREV</button>
+          <span class="note">${correct()}/${quizTotal} quizzes first try</span>
+          <button class="primary" id="l-next" ${ready(i) ? "" : "disabled"}>${last ? "FINISH ★" : "NEXT ▶"}</button></div>`, (b) => {
+        const slot = b.querySelector(".sage-slot"); if (slot) slot.appendChild(sageCanvas(5));
+        b.querySelector("#l-quit").onclick = (ev) => {   // two clicks, so a stray click doesn't lose the lesson
+          if (ev.target.dataset.sure) { closeModal(); return; }
+          ev.target.dataset.sure = "1"; ev.target.textContent = "SURE? QUIT";
+        };
+        b.querySelector("#l-prev").onclick = () => { i--; Sfx.select(); draw(); };
+        b.querySelector("#l-next").onclick = () => { if (last) finish(); else { i++; Sfx.select(); draw(); } };
+        if (x.type === "trace") {
+          b.querySelector("#t-step").onclick = () => { S.frame++; Sfx.step(); draw(); };
+          b.querySelector("#t-back").onclick = () => { S.frame--; draw(); };
+        }
+        if (x.type === "choice") b.querySelectorAll("[data-k]").forEach((btn) => btn.onclick = () => {
+          const k = +btn.dataset.k;
+          if (k === x.answer) { S.solved = true; if (S.firstTry === null) S.firstTry = true; Sfx.coin(); }
+          else { S.wrong.push(k); S.firstTry = false; Sfx.hit(); }
+          draw();
+        });
+        if (x.type === "teach" && !S.teach) {
+          b.querySelector("#tb-skip").onclick = () => { S.teach = { text: "", verdict: null, feedback: "" }; draw(); };
+          b.querySelector("#tb-check").onclick = async () => {
+            const text = b.querySelector("#tb-text").value.trim();
+            if (!text) { toast("Write a sentence first, even a rough one."); return; }
+            // Show the model answer right away; the Oracle's verdict streams in when it's ready.
+            S.teach = { text, pending: V.ai, verdict: null, feedback: "" };
+            const here = i; draw();
+            if (!V.ai) return;
+            try {
+              const r = await api("/api/teach", { method: "POST", body: { lesson: lessonId, text } });
+              Object.assign(S.teach, { pending: false, verdict: r.verdict, feedback: r.verdict ? r.feedback : "" });
+              if (r.verdict === "nailed") Sfx.coin();
+            } catch (e) { Object.assign(S.teach, { pending: false, feedback: e.message }); }
+            if (i === here && $("#modal-box .lesson-body")) draw();
+          };
+        }
+      }, true);
+      lessonOpen = true;
+      const nx = $("#l-next"); if (nx && !nx.disabled && x.type !== "teach") nx.focus();
+    }
+
+    async function finish() {
+      let res;
+      try { res = await api(`/api/lesson/${lessonId}/complete`, { method: "POST", body: { correct: correct() } }); }
+      catch (e) { toast(esc(e.message)); return; }
+      await refresh();
+      Sfx.levelup();
+      const nextNeed = target ? lessonNeeded(target) : null;
+      modal(`<div class="center"><span class="sage-slot"></span>
+          <h2>TRAINING COMPLETE</h2>${stars(correct(), quizTotal)}
+          <p class="note">${correct()} of ${quizTotal} quizzes right on the first try</p>
+          ${res.xp ? `<div class="bigxp">+${res.xp} XP</div>` : `<p class="note">Review done. XP is only awarded the first time.</p>`}
+          <p>${lessonId === "prologue" ? "You know how to judge speed now. Next: your first region's training." : "The quests that need this are unlocked. Use what you just practised; the Oracle will help."}</p></div>
+        <div class="row" style="justify-content:flex-end"><button id="m-x">BACK TO MAP</button>
+          ${after ? `<button class="primary" id="m-go">${nextNeed ? "▶ NEXT TRAINING" : lessonId === target ? "▶ FIRST QUEST" : "▶ TO THE QUEST"}</button>` : ""}</div>`, (b) => {
+        b.querySelector(".sage-slot").appendChild(sageCanvas(6));
+        b.querySelector("#m-x").onclick = () => { closeModal(); renderLocation(World.playerAt || V.player.pos); celebrate(res); };
+        if (after) b.querySelector("#m-go").onclick = () => { closeModal(); renderLocation(World.playerAt || V.player.pos); celebrate(res); setTimeout(after, 300); };
+      });
+    }
+    draw();
+  }
+
   // ---------- info modals ----------
   function spellbookModal() {
     const html = V.patterns.map((p) => p.unlocked
@@ -492,6 +705,7 @@ class Solution: ..."></textarea>
       if (l.type === "review") return `${l.date} · ambush ${pat(l.pattern).name}: ${l.passed ? "won" : "lost"}`;
       if (l.type === "fail") return `${l.date} · attempt on #${l.problem}`;
       if (l.type === "reveal") return `${l.date} · revealed #${l.problem}`;
+      if (l.type === "lesson") return `${l.date} · finished ${l.lesson === "prologue" ? "the Big-O prologue" : `${pat(l.lesson).name} training`} +${l.xp} XP`;
       return "";
     }).filter(Boolean);
     modal(`<div class="row spread"><h2>JOURNEY</h2><button id="m-x">CLOSE</button></div>
@@ -504,6 +718,7 @@ class Solution: ..."></textarea>
     modal(`<div class="row spread"><h2>HOW TO PLAY</h2><button id="m-x">CLOSE</button></div>
       <ul>
         <li><b>Walk</b> by clicking a region, or with the arrow keys / WASD along the roads.</li>
+        <li><b>Training</b> comes first: every region starts with a short interactive lesson (plus a Big-O prologue before your very first quest). Quests unlock after it, one at a time in NeetCode 150 order.</li>
         <li><b>Quests</b> are real LeetCode problems. Solve them in Python on LeetCode, then come back and press <b>ACCEPTED!</b>. LeetCode is the judge.</li>
         <li><b>The Oracle</b> (Gemini) tutors you Socratically. It won't hand you the answer, but it helps you get there.</li>
         <li><b>Hints</b> cost 30% of the quest's XP each. After 3 hints you may <b>Reveal</b> the solution, but you only earn XP by re-solving it from scratch the next day.</li>
@@ -518,12 +733,12 @@ class Solution: ..."></textarea>
   function quickStartModal() {
     modal(`<h2>HOW IT WORKS</h2>
       <ol class="steps">
-        <li>Pick a quest. It's a real LeetCode problem.</li>
-        <li>Tell the Oracle your idea. Stuck? Take a hint.</li>
-        <li>Solve it on LeetCode in Python, then press <b>ACCEPTED!</b> for XP.</li>
+        <li><b>Train.</b> Each region opens with a short, hands-on lesson: animations, quick quizzes, no walls of text.</li>
+        <li><b>Quest.</b> Solve real LeetCode problems in NeetCode 150 order. The Oracle tutors you; stuck? Take a hint.</li>
+        <li><b>Claim.</b> Once LeetCode says Accepted, press <b>ACCEPTED!</b> for XP and a code review.</li>
       </ol>
-      <p class="note">That's it. Every day, aim for <b>one quest</b>. Press <span class="kbd">?</span> any time for the full rules.</p>
-      <div class="row" style="justify-content:flex-end"><button class="primary" id="m-ok">▶ FIRST QUEST</button></div>`, (b) => {
+      <p class="note">Every day, aim for <b>one quest</b>. Press <span class="kbd">?</span> any time for the full rules.</p>
+      <div class="row" style="justify-content:flex-end"><button class="primary" id="m-ok">▶ START TRAINING</button></div>`, (b) => {
       b.querySelector("#m-ok").onclick = () => { closeModal(); goNext(); };
     });
   }
@@ -563,7 +778,7 @@ class Solution: ..."></textarea>
     tab = "quests";
     try { await api("/api/travel", { method: "POST", body: { pattern: id } }); await refresh(); } catch (e) {}
     renderLocation(id);
-    if (pendingQuest && prob(pendingQuest).pattern === id) { const p = pendingQuest; pendingQuest = null; openQuest(p, false); return; }
+    if (pendingQuest && prob(pendingQuest).pattern === id) { const p = pendingQuest; pendingQuest = null; startQuestFlow(prob(p)); return; }
     pendingQuest = null;
     if (V.reviews_due.includes(id)) toast("A Bug blocks the road! Press <b>FIGHT</b> to review this pattern.");
   }

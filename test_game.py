@@ -121,3 +121,72 @@ def test_late_complexity_bonus_once_same_day():
     game.record_accept(s, 1, d, complexity_ok=True)
     assert game.award_complexity_bonus(s, 1, d)["xp"] == 0            # already had it
     assert s["player"]["xp"] == 10 + 5 + 10 + 15
+
+
+def test_quests_need_training_then_follow_roadmap_order():
+    s = game.new_state()
+    assert game.quest_lock(s, 217) == "lesson"
+    game.complete_lesson(s, "arrays", D0, 3, 4)
+    assert game.quest_lock(s, 217) == "lesson"          # the Big-O prologue comes first
+    game.complete_lesson(s, "prologue", D0, 0, 5)
+    assert game.quest_lock(s, 217) is None               # first NeetCode quest opens
+    assert game.quest_lock(s, 242) == "order"            # the next one waits its turn
+    solve(s, 217)
+    assert game.quest_lock(s, 242) is None
+    assert game.quest_lock(s, 217) is None               # solved quests stay open for repeats
+    for pid in (242, 1, 49):
+        solve(s, pid)
+    assert game.quest_lock(s, 347) == "lesson"           # Top K needs the advanced Arrays lesson
+    assert game.lesson_needed(s, 347) == "arrays_2"
+    game.complete_lesson(s, "arrays_2", D0, 0, 4)
+    solve(s, 347)
+    assert game.quest_lock(s, 271) is None               # premium
+    assert game.quest_lock(s, 238) is None               # premium 271 doesn't block the road
+
+
+def test_lesson_xp_only_first_time():
+    s = game.new_state()
+    assert game.complete_lesson(s, "arrays", D0, 4, 4)["xp"] == 10 + 2 * 4
+    assert game.complete_lesson(s, "arrays", D0, 4, 4)["xp"] == 0
+    assert game.complete_lesson(s, "stack", D0, 99, 3)["xp"] == 10 + 2 * 3   # clamped
+    assert s["lessons"]["arrays"]["best"] == 4
+
+
+def test_every_region_has_a_lesson_and_quizzes_are_correct():
+    import contextlib, io
+    from lessons import LESSONS
+    assert {p["id"] for p in PATTERNS} | {"prologue"} <= set(LESSONS)
+    for lid, lesson in LESSONS.items():
+        kinds = [s["type"] for s in lesson["steps"]]
+        assert "trace" in kinds and "choice" in kinds and kinds[-1] == "teach", lid
+        for step in lesson["steps"]:
+            if step["type"] != "choice":
+                continue
+            assert 0 <= step["answer"] < len(step["options"]), (lid, step["q"])
+            if step["q"] == "What does this print?":       # run the code: the marked answer must be its output
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    exec(step["code"], {})
+                assert buf.getvalue().strip() == step["options"][step["answer"]], (lid, step["code"])
+
+
+def test_every_quest_gets_taught_before_it_and_advanced_lessons_cover_every_region():
+    from curriculum import PROBLEM_BY_ID
+    from lessons import LESSONS, region_lessons, required_lessons
+    for lid, lesson in LESSONS.items():
+        if lid != "prologue":
+            assert PROBLEM_BY_ID[lesson["before"]]["pattern"] == lesson["pattern"], lid
+    for p in PATTERNS:
+        assert len(region_lessons(p["id"])) >= 2, p["id"]          # basics plus advanced techniques
+    for q in PROBLEMS:
+        req = required_lessons(q["id"])
+        assert req[:2] == ["prologue", q["pattern"]]
+    assert required_lessons(297) == ["prologue", "trees", "trees_2", "trees_3"]   # serialize tree: Hard
+
+
+def test_lesson_titles_fit_the_pixel_font():
+    # Titles use "Press Start 2P", which has no glyphs for arrows, ×, ° etc.
+    from lessons import LESSONS
+    for lid, lesson in LESSONS.items():
+        for t in [lesson["title"]] + [s.get("title", "") for s in lesson["steps"]]:
+            assert t.isascii(), (lid, t)

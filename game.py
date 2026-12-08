@@ -12,6 +12,7 @@ import tempfile
 from datetime import date, timedelta
 
 from curriculum import PATTERNS, PATTERN_BY_ID, PROBLEMS, PROBLEM_BY_ID
+from lessons import LESSONS, region_lessons, required_lessons
 
 BASE_XP = {"E": 10, "M": 25, "H": 50}
 HINT_PENALTY = 0.30          # -30% of base XP per hint
@@ -20,6 +21,9 @@ REVIEW_XP = 8
 INTERVALS = [1, 3, 7, 14, 30]  # days between reviews of a pattern
 CLEAR_SOLVES = 3              # accepted problems needed to clear a pattern (unlocks neighbors)
 MAX_REVIEWS_PER_DAY = 5
+LESSON_XP = 10                # finishing a region's Training for the first time
+LESSON_XP_PER_CORRECT = 2     # + per quiz question answered right on the first try
+PROLOGUE = "prologue"         # Big-O lesson required before the very first quest
 DIFF_RANK = {"E": 0, "M": 1, "H": 2}
 
 
@@ -33,6 +37,7 @@ def new_state() -> dict:
         "patterns": {},   # pattern_id -> review schedule
         "log": [],
         "reviews_today": {"date": None, "count": 0},
+        "lessons": {},    # lesson_id -> {"done": iso date, "best": correct, "total": n}
     }
 
 
@@ -95,6 +100,58 @@ def _touch_streak(state, today):
 
 def _problems_of(pat_id):
     return [p for p in PROBLEMS if p["pattern"] == pat_id]
+
+
+# ---------- lessons & roadmap order ----------
+
+def lesson_done(state, lesson_id) -> bool:
+    return lesson_id in state.get("lessons", {})
+
+
+def lesson_needed(state, pid):
+    """The first unfinished lesson quest `pid` requires (prologue, region basics, then advanced techniques), or None."""
+    return next((lid for lid in required_lessons(pid) if not lesson_done(state, lid)), None)
+
+
+def quest_lock(state, pid):
+    """Why a quest can't be started yet: None (open), "lesson" or "order".
+
+    Quests follow the NeetCode roadmap order inside each region: a quest opens once every earlier
+    non-premium quest there is solved (or revealed and waiting for its re-solve). Premium problems
+    never block the road. Before any quest, the player trains: the Big-O prologue, the region's lesson, and any
+    advanced-technique lesson placed before that quest.
+    Already-solved quests are never locked (saves from before lessons existed keep working).
+    """
+    prob = PROBLEM_BY_ID[pid]
+    if state["problems"].get(str(pid), {}).get("solves", 0):
+        return None
+    if lesson_needed(state, pid):
+        return "lesson"
+    for q in _problems_of(prob["pattern"]):
+        if q["id"] == pid:
+            return None
+        pr = state["problems"].get(str(q["id"]), {})
+        if not q["premium"] and not pr.get("solves") and not pr.get("revealed"):
+            return "order"
+    return None
+
+
+def complete_lesson(state, lesson_id, today, correct: int, total: int) -> dict:
+    old_level = level_for(state["player"]["xp"])
+    before = _snapshot(state)
+    lessons = state.setdefault("lessons", {})
+    correct = max(0, min(int(correct), int(total)))
+    first = lesson_id not in lessons
+    xp = LESSON_XP + LESSON_XP_PER_CORRECT * correct if first else 0
+    prev = lessons.get(lesson_id, {})
+    lessons[lesson_id] = {"done": prev.get("done", today.isoformat()),
+                          "best": max(prev.get("best", 0), correct), "total": int(total)}
+    state["player"]["xp"] += xp
+    if xp:
+        _touch_streak(state, today)
+        _log(state, today, "lesson", lesson=lesson_id, xp=xp)
+    return {"xp": xp, "first": first, "events": _diff_events(before, _snapshot(state)),
+            "level": level_for(state["player"]["xp"]), "old_level": old_level}
 
 
 # ---------- derived status ----------
@@ -318,14 +375,15 @@ def view(state, today) -> dict:
             "prereqs": p["prereqs"], "building": p["building"], "lore": p["lore"],
             "tells": p["tells"], "spells": p["spells"],
             "unlocked": is_unlocked(state, p["id"]), **st,
-            "boss": boss_problem(state, p["id"])["id"],
+            "boss": boss_problem(state, p["id"])["id"], "lesson_ids": region_lessons(p["id"]),
         })
     probs = []
     for p in PROBLEMS:
         pr = state["problems"].get(str(p["id"]), {})
         probs.append({**p, "solves": pr.get("solves", 0), "hints": pr.get("hints", 0),
                       "best_hints": pr.get("best_hints"), "revealed": pr.get("revealed", False),
-                      "resolve_due": pr.get("resolve_due")})
+                      "resolve_due": pr.get("resolve_due"), "lock": quest_lock(state, p["id"]),
+                      "need": lesson_needed(state, p["id"])})
     p = state["player"]
     streak = p["streak"] if _d(p["last_active"]) and (today - _d(p["last_active"])).days <= 1 else 0
     return {
@@ -338,4 +396,6 @@ def view(state, today) -> dict:
         "totals": {"solved": sum(1 for x in probs if x["solves"]), "total": len(probs),
                    "mastered": sum(1 for x in pats if x["mastered"])},
         "log": state["log"][-40:],
+        "lessons": state.get("lessons", {}),
+        "lesson_info": {lid: {"title": l["title"], "before": l["before"]} for lid, l in LESSONS.items()},
     }
