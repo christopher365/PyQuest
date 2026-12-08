@@ -6,7 +6,7 @@ and Gemini, playing "the Oracle," tutors you Socratically. The Gemini free tier 
 
 ## Quick start
 
-You need **Python 3.10 or newer** and **git**. Everything runs on your own computer.
+You need **Python 3.11 or newer** and **git**. Everything runs on your own computer.
 
 **macOS / Linux**
 
