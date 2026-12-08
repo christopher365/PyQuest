@@ -19,7 +19,7 @@ from flask import Flask, Response, jsonify, request, send_from_directory
 
 import game
 from curriculum import PATTERN_BY_ID, PATTERNS, PROBLEM_BY_ID
-from lessons import LESSONS, quiz_count
+from lessons import LESSONS, bite_size, quiz_count
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -150,7 +150,7 @@ def save_chats(chats):
 # Kept constant; per-quest context goes into [ENGINE] notes inside user turns.
 ORACLE_SYSTEM = """You are the Oracle in PyQuest, a pixel-art RPG where the player learns data structures and algorithms in Python by solving the NeetCode 150 on LeetCode.
 
-The player is a first-year computer science student with a short attention span. They know basic Python (loops, lists, functions) but are new to algorithms and Big-O.
+The player is a first-year computer science student with a short attention span. Most know basic Python (loops, lists, functions) but are new to algorithms and Big-O; an [ENGINE] note tells you when the player is a complete beginner.
 
 You are a Socratic tutor first and a narrator second. Keep replies short: under about 80 words, at most three short paragraphs, and end with exactly ONE question or one concrete next step. No in-world flavor except, rarely, a few words. Longer replies are allowed only when showing an unlocked solution.
 
@@ -189,11 +189,15 @@ def engine_note(action: str, prob: dict, pr: dict, boss: bool) -> str:
     return ""
 
 
-def context_note(prob: dict, boss: bool) -> str:
+def context_note(prob: dict, boss: bool, track=None) -> str:
     pat = PATTERN_BY_ID[prob["pattern"]]
     diff = {"E": "Easy", "M": "Medium", "H": "Hard"}[prob["diff"]]
     note = (f"[ENGINE] Current quest at {pat['place']} ({pat['name']}): LeetCode {prob['id']}. "
             f"{prob['title']} ({diff}). The player already has the problem open on LeetCode. ")
+    if track == "beginner":
+        note += ("The player is on the BEGINNER track: they had never coded before and just finished a short Python "
+                 "bootcamp (variables, lists, loops, if, functions/return, sets, dicts, the LeetCode template). "
+                 "Use plain words, explain any Python syntax you mention, and prefer tiny concrete examples. ")
     if boss:
         note += ("This is a GUARDIAN BATTLE: hints are disabled. Give no hints or approach suggestions; "
                  "you may only clarify what the problem statement asks. ")
@@ -260,6 +264,15 @@ def mutate(fn):
 def set_name():
     name = (request.json or {}).get("name", "")
     mutate(lambda s: game.set_name(s, name))
+    return jsonify(ok=True)
+
+
+@app.post("/api/track")
+def set_track():
+    try:
+        mutate(lambda s: game.set_track(s, (request.json or {}).get("track", "")))
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
     return jsonify(ok=True)
 
 
@@ -371,7 +384,7 @@ def chat(pid):
     stored = convo.get("gemini", [])
     note = engine_note(action, prob, pr, boss)
     if not stored:  # first model turn of this quest: tell the model which problem we're on
-        note = context_note(prob, boss) + note
+        note = context_note(prob, boss, s["player"].get("track")) + note
     user_content = "\n\n".join(x for x in (note, text) if x) or "(continue)"
     stored_model = convo.get("gemini_model")
 
@@ -477,7 +490,8 @@ def judge(prob, code, t, sp):
 def lesson(lesson_id):
     if lesson_id not in LESSONS:
         return jsonify(error="No such lesson."), 404
-    return jsonify(id=lesson_id, **LESSONS[lesson_id])
+    lesson = LESSONS[lesson_id]
+    return jsonify(id=lesson_id, **{**lesson, "steps": bite_size(lesson["steps"])})
 
 
 @app.post("/api/lesson/<lesson_id>/complete")

@@ -46,6 +46,74 @@
     }).join("");
   }
 
+  // ---------- glossary: tap a dotted word to see what it means ----------
+  const GLOSSARY = {
+    "Big-O": "How much slower code gets as the input grows. O(n) = one step per item.",
+    "O(1)": "Constant time: the same speed no matter how big the input is.",
+    "O(n)": "Linear time: about one step per item.",
+    "O(n^2)": "Quadratic time: a loop inside a loop. Gets slow very fast.",
+    "O(log n)": "Halving the problem each step. Very fast, even for huge inputs.",
+    "O(n log n)": "About the cost of sorting. Fine for big inputs.",
+    "LeetCode": "A website of coding puzzles used in job interviews. You solve each quest there, then come back.",
+    "NeetCode 150": "A popular list of 150 LeetCode problems, ordered to teach one pattern at a time.",
+    "brute force": "The simplest idea that works: try everything. Often slow, but a great first step.",
+    "brute-force": "The simplest idea that works: try everything. Often slow, but a great first step.",
+    "hashing": "Turning a value into a slot number so it can be found in one step. Sets and dicts use it.",
+    "hashes": "Turns a value into a slot number so it can be found in one step.",
+    "index": "An item's position in a list. Counting starts at 0.",
+    "indexes": "Items' positions in a list. Counting starts at 0.",
+    "pointer": "A variable holding a position in a list, like a finger resting on one item.",
+    "pointers": "Variables holding positions in a list, like fingers resting on items.",
+    "Time Limit Exceeded": "LeetCode's message when your code is correct but too slow for its biggest tests.",
+    "dict": "A lookup table from keys to values, like {'ana': 19}. Lookups are instant.",
+    "set": "A collection with no repeats. Checking 'is x in it?' is instant.",
+    "recursion": "A function that calls itself on a smaller piece of the problem.",
+    "recursive": "Calls itself on a smaller piece of the problem.",
+    "stack": "A pile: you add and remove only at the top (last in, first out).",
+    "queue": "A line: the first one in is the first one out.",
+    "heap": "A structure that always hands you the smallest item quickly.",
+    "node": "One item in a linked list, tree or graph, with links to other items.",
+    "nodes": "Items in a linked list, tree or graph, each with links to others.",
+    "DP": "Dynamic programming: solve a problem by reusing answers to smaller versions of it.",
+    "binary search": "Find something in sorted data by checking the middle and throwing away half each time.",
+    "BFS": "Breadth-first search: explore level by level, nearest first, using a queue.",
+    "DFS": "Depth-first search: follow one path as deep as it goes, then back up and try the next.",
+    "Counter": "collections.Counter: a dict that counts things for you.",
+  };
+  const glossRe = new RegExp("(^|[^\\w-])(" + Object.keys(GLOSSARY).sort((a, b) => b.length - a.length)
+    .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")(?![\\w(])");
+  // Mark the first use of each jargon word inside `root` (never inside code blocks or buttons).
+  function gloss(root) {
+    if (!root) return;
+    const seen = new Set(), nodes = [];
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode: (n) => (n.parentElement.closest("pre, button, textarea, .term, h2, .opts") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+    });
+    while (walk.nextNode()) nodes.push(walk.currentNode);
+    const re = new RegExp(glossRe.source, "g");
+    while (nodes.length) {
+      const n = nodes.shift();
+      re.lastIndex = 0;
+      let m;
+      while ((m = re.exec(n.nodeValue)) && seen.has(m[2])) re.lastIndex = m.index + m[0].length;
+      if (!m) continue;
+      seen.add(m[2]);
+      const at = m.index + m[1].length, rest = n.splitText(at);
+      rest.nodeValue = rest.nodeValue.slice(m[2].length);
+      const span = document.createElement("span");
+      span.className = "term"; span.textContent = m[2]; span.title = GLOSSARY[m[2]];
+      n.parentNode.insertBefore(span, rest);
+      nodes.unshift(rest);   // keep scanning the rest of this text
+    }
+  }
+
+  // One listener for every glossary word (chat HTML gets copied around, so per-element handlers would be lost).
+  document.addEventListener("click", (e) => {
+    const t = e.target.closest && e.target.closest(".term");
+    if (!t || !GLOSSARY[t.textContent]) return;
+    e.stopPropagation(); toast(`<b>${esc(t.textContent)}</b>: ${esc(GLOSSARY[t.textContent])}`, 6000);
+  }, true);
+
   // ---------- feedback effects ----------
   let toastTimer;
   function toast(msg, ms = 2600) {
@@ -185,15 +253,21 @@
   function trainingCard(id) {
     const need = lessonNeeded(id), p = pat(id);
     const head = need ? `<div class="sage-row"><span class="sage-slot"></span><div>
-        <h3>TRAINING GROUNDS</h3><p>${need === "prologue" ? "Before your first quest: a 3-minute lesson on <b>Big-O</b>, the speed rule every quest is judged by."
+        <h3>TRAINING GROUNDS</h3><p>${V.bootcamp.includes(need) ? `<b>Python Bootcamp ${V.bootcamp.indexOf(need) + 1}/${V.bootcamp.length}</b>: ${esc(V.lesson_info[need].title.replace(/^Bootcamp \d+: /, ""))}. Starts from zero, about 3 minutes.`
+          : need === "prologue" ? "Before your first quest: a 3-minute lesson on <b>Big-O</b>, the speed rule every quest is judged by."
           : need === id ? `Learn <b>${esc(p.name)}</b> before your first quest here: a short, hands-on lesson with step-by-step animations and quick quizzes.`
           : `The next quest needs a new technique. Learn it first: <b>${esc(V.lesson_info[need].title)}</b>.`}</p>
-        <button class="primary" id="train">▶ START TRAINING</button></div></div>` : `<h3>TRAINING GROUNDS</h3>`;
-    const rows = p.lesson_ids.map((lid) => {
-      const L = V.lessons[lid], info = V.lesson_info[lid], before = prob(info.before);
+        <button class="primary" id="train">▶ START TRAINING</button>
+        ${V.bootcamp.includes(need) ? `<button id="skip-boot" class="small">I KNOW PYTHON: SKIP</button>` : ""}</div></div>`
+      : `<h3>TRAINING GROUNDS</h3>${id === "arrays" && V.player.track === "coder" && !V.bootcamp.every(lessonDone) ? `<p class="note">Rusty on Python? The Bootcamp lessons below are open any time.</p>` : ""}`;
+    const beginner = V.player.track === "beginner";
+    const ids = (id === "arrays" ? [...V.bootcamp, "prologue"] : []).concat(p.lesson_ids);
+    const rows = ids.map((lid) => {
+      const L = V.lessons[lid], info = V.lesson_info[lid];
+      const when = info.before ? `before #${info.before}` : V.bootcamp.includes(lid) && !beginner ? "optional" : "";
       const right = L ? `${stars(L.best, L.total)} <button data-lesson="${lid}">REVIEW</button>`
         : lid === need ? `<span class="lock-tag">NEEDED NOW</span>`
-        : `<span class="note">before #${before.id}</span> <button data-lesson="${lid}">EARLY</button>`;
+        : `${when ? `<span class="note">${when}</span> ` : ""}<button data-lesson="${lid}">${when === "optional" ? "OPEN" : "EARLY"}</button>`;
       return `<div class="row spread lesson-row"><span>${L ? "■" : "□"} ${esc(info.title)}</span><span>${right}</span></div>`;
     }).join("");
     return `<div class="card training">${head}${rows}</div>`;
@@ -243,6 +317,10 @@
     $("#panel").querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => { tab = b.dataset.tab; Sfx.select(); renderLocation(id); });
     $("#panel").querySelectorAll("[data-pid]").forEach((b) => b.onclick = () => onQuestClick(+b.dataset.pid));
     if ($("#train")) $("#train").onclick = () => continueRegion(id);
+    if ($("#skip-boot")) $("#skip-boot").onclick = async () => {
+      await api("/api/track", { method: "POST", body: { track: "coder" } });
+      await refresh(); toast("Bootcamp skipped. It's still in the list if you want it."); renderLocation(id);
+    };
     $("#panel").querySelectorAll("[data-lesson]").forEach((b) => b.onclick = () => lessonModal(b.dataset.lesson, null));
     const slot = $("#panel .sage-slot"); if (slot) slot.appendChild(sageCanvas(4));
     if ($("#boss")) $("#boss").onclick = () => openQuest(p.boss, true);
@@ -286,7 +364,7 @@
   function msgEl(role, text, label) {
     const el = document.createElement("div");
     el.className = `msg ${role}`;
-    if (role === "oracle") el.innerHTML = `<div class="who">ORACLE</div><div class="body">${md(text)}</div>`;
+    if (role === "oracle") { el.innerHTML = `<div class="who">ORACLE</div><div class="body">${md(text)}</div>`; gloss(el.querySelector(".body")); }
     else el.innerHTML = `${label ? `<div class="label">${esc(label)}</div>` : ""}${text ? `<div>${esc(text)}</div>` : ""}`;
     return el;
   }
@@ -367,6 +445,7 @@
       if (action === "chat") retryText = text;
     } finally {
       out.querySelector(".body").classList.remove("typing");
+      gloss(out.querySelector(".body"));
       streaming = false;
       await refresh();
       if (quest && quest.pid === pid) {  // update hint pips/buttons without wiping the chat
@@ -575,6 +654,13 @@ class Solution: ..."></textarea>
   }
 
   // `after` runs when the player presses the big button at the end; `target` is the region they're heading to.
+  // A nudge for a wrong first guess when the quiz has no hint of its own.
+  function quizHint(x) {
+    if (x.q === "What does this print?") return "go line by line and write down each variable's value as it changes.";
+    if (x.code && x.code.includes("___")) return "read the lines around the blank: what does that spot need to do?";
+    return "cross out the options that can't be right, then re-read the question.";
+  }
+
   async function lessonModal(lessonId, after, target) {
     let L;
     try { L = await api(`/api/lesson/${lessonId}`); } catch (e) { toast(esc(e.message)); return; }
@@ -604,8 +690,8 @@ class Solution: ..."></textarea>
         body = `<h3>QUICK QUIZ</h3><p class="q">${inline(x.q)}</p>${code ? `<pre><code>${code}</code></pre>` : ""}
           <div class="opts">${order[i].map((k) => `<button data-k="${k}" class="${S.solved && k === x.answer ? "right" : S.wrong.includes(k) ? "wrong" : ""}"
             ${S.solved || S.wrong.includes(k) ? "disabled" : ""}>${esc(x.options[k])}</button>`).join("")}</div>
-          <div id="q-fb">${S.solved ? `<div class="bubble ok">${S.firstTry ? "<b>First try! ★</b> " : "<b>Got it.</b> "}${inline(x.explain)}</div>`
-            : S.wrong.length ? `<div class="bubble bad">Not quite. Think it through and try another.</div>` : ""}</div>`;
+          <div id="q-fb">${S.solved ? `<div class="bubble ok">${S.firstTry ? "<b>First try! ★</b> " : S.revealed ? "<b>Here's the answer.</b> " : "<b>Got it.</b> "}${inline(x.explain)}</div>`
+            : S.wrong.length ? `<div class="bubble bad"><b>Not quite.</b> Hint: ${inline(x.hint || quizHint(x))}</div>` : ""}</div>`;
       } else {
         const T = S.teach;
         body = `<h3>TEACH IT BACK</h3><div class="sage-row"><span class="sage-slot"></span><div class="bubble big">
@@ -626,6 +712,7 @@ class Solution: ..."></textarea>
           <span class="note">${correct()}/${quizTotal} quizzes first try</span>
           <button class="primary" id="l-next" ${ready(i) ? "" : "disabled"}>${last ? "FINISH ★" : "NEXT ▶"}</button></div>`, (b) => {
         const slot = b.querySelector(".sage-slot"); if (slot) slot.appendChild(sageCanvas(5));
+        gloss(b.querySelector(".lesson-body"));
         b.querySelector("#l-quit").onclick = (ev) => {   // two clicks, so a stray click doesn't lose the lesson
           if (ev.target.dataset.sure) { closeModal(); return; }
           ev.target.dataset.sure = "1"; ev.target.textContent = "SURE? QUIT";
@@ -639,7 +726,10 @@ class Solution: ..."></textarea>
         if (x.type === "choice") b.querySelectorAll("[data-k]").forEach((btn) => btn.onclick = () => {
           const k = +btn.dataset.k;
           if (k === x.answer) { S.solved = true; if (S.firstTry === null) S.firstTry = true; Sfx.coin(); }
-          else { S.wrong.push(k); S.firstTry = false; Sfx.hit(); }
+          else {
+            S.wrong.push(k); S.firstTry = false; Sfx.hit();
+            if (S.wrong.length >= 2) { S.solved = true; S.revealed = true; }   // no endless guessing: show it and explain
+          }
           draw();
         });
         if (x.type === "teach" && !S.teach) {
@@ -675,7 +765,8 @@ class Solution: ..."></textarea>
           <h2>TRAINING COMPLETE</h2>${stars(correct(), quizTotal)}
           <p class="note">${correct()} of ${quizTotal} quizzes right on the first try</p>
           ${res.xp ? `<div class="bigxp">+${res.xp} XP</div>` : `<p class="note">Review done. XP is only awarded the first time.</p>`}
-          <p>${lessonId === "prologue" ? "You know how to judge speed now. Next: your first region's training." : "The quests that need this are unlocked. Use what you just practised; the Oracle will help."}</p></div>
+          <p>${V.bootcamp.includes(lessonId) ? (lessonId === V.bootcamp[V.bootcamp.length - 1] ? "Bootcamp complete! You can read and write real Python now. Next: how LeetCode judges speed." : "Nice. Every quest uses this. On to the next bootcamp lesson.")
+            : lessonId === "prologue" ? "You know how to judge speed now. Next: your first region's training." : "The quests that need this are unlocked. Use what you just practised; the Oracle will help."}</p></div>
         <div class="row" style="justify-content:flex-end"><button id="m-x">BACK TO MAP</button>
           ${after ? `<button class="primary" id="m-go">${nextNeed ? "▶ NEXT TRAINING" : lessonId === target ? "▶ FIRST QUEST" : "▶ TO THE QUEST"}</button>` : ""}</div>`, (b) => {
         b.querySelector(".sage-slot").appendChild(sageCanvas(6));
@@ -733,27 +824,31 @@ class Solution: ..."></textarea>
   function quickStartModal() {
     modal(`<h2>HOW IT WORKS</h2>
       <ol class="steps">
-        <li><b>Train.</b> Each region opens with a short, hands-on lesson: animations, quick quizzes, no walls of text.</li>
-        <li><b>Quest.</b> Solve real LeetCode problems in NeetCode 150 order. The Oracle tutors you; stuck? Take a hint.</li>
+        <li><b>Train.</b> ${V.player.track === "beginner" ? "Start with the <b>Python Bootcamp</b>: 4 quick lessons from zero. Then each" : "Each"} region opens with a short, hands-on lesson: animations, quick quizzes, no walls of text. Tap any <span class="term">dotted word</span> to see what it means.</li>
+        <li><b>Quest.</b> Solve a real puzzle on LeetCode, a free coding-practice site, in NeetCode 150 order. The Oracle tutors you; stuck? Take a hint.</li>
         <li><b>Claim.</b> Once LeetCode says Accepted, press <b>ACCEPTED!</b> for XP and a code review.</li>
       </ol>
       <p class="note">Every day, aim for <b>one quest</b>. Press <span class="kbd">?</span> any time for the full rules.</p>
       <div class="row" style="justify-content:flex-end"><button class="primary" id="m-ok">▶ START TRAINING</button></div>`, (b) => {
-      b.querySelector("#m-ok").onclick = () => { closeModal(); goNext(); };
+      gloss(b); b.querySelector("#m-ok").onclick = () => { closeModal(); goNext(); };
     });
   }
 
   function nameModal() {
     modal(`<h2>WELCOME TO PYQUEST</h2>
-      <p>A realm of 18 regions and 150 trials, mapped from the NeetCode roadmap. You'll learn Python and algorithms by solving real LeetCode problems, with the Oracle as your guide.</p>
-      <label>What shall we call you, Pythonista?<input type="text" id="n-name" maxlength="20" placeholder="Ada"></label>
-      <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="primary" id="m-ok">BEGIN</button></div>`, (b) => {
-      const go = async () => {
+      <p>18 regions, 150 coding puzzles. You'll learn Python and the problem-solving patterns behind coding interviews, one short lesson and one puzzle at a time. The Oracle, an AI tutor, helps whenever you're stuck.</p>
+      <label>What shall we call you?<input type="text" id="n-name" maxlength="20" placeholder="Ada"></label>
+      <p style="margin-top:12px">Have you written code before?</p>
+      <div class="row track-pick"><button class="primary" id="m-new">I'M NEW TO CODING</button><button id="m-coder">I KNOW SOME PYTHON</button></div>
+      <p class="note">New to coding? You'll start with a 4-lesson Python Bootcamp. You can change your mind later.</p>`, (b) => {
+      const go = async (track) => {
         await api("/api/name", { method: "POST", body: { name: b.querySelector("#n-name").value } });
+        await api("/api/track", { method: "POST", body: { track } });
         await refresh(); Sfx.levelup(); renderLocation(V.player.pos); quickStartModal();
       };
-      b.querySelector("#m-ok").onclick = go;
-      b.querySelector("#n-name").onkeydown = (e) => { if (e.key === "Enter") go(); };
+      b.querySelector("#m-new").onclick = () => go("beginner");
+      b.querySelector("#m-coder").onclick = () => go("coder");
+      b.querySelector("#n-name").onkeydown = (e) => { if (e.key === "Enter") go("beginner"); };
     });
   }
 

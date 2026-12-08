@@ -12,7 +12,7 @@ import tempfile
 from datetime import date, timedelta
 
 from curriculum import PATTERNS, PATTERN_BY_ID, PROBLEMS, PROBLEM_BY_ID
-from lessons import LESSONS, region_lessons, required_lessons
+from lessons import BOOTCAMP, LESSONS, region_lessons, required_lessons
 
 BASE_XP = {"E": 10, "M": 25, "H": 50}
 HINT_PENALTY = 0.30          # -30% of base XP per hint
@@ -110,7 +110,10 @@ def lesson_done(state, lesson_id) -> bool:
 
 def lesson_needed(state, pid):
     """The first unfinished lesson quest `pid` requires (prologue, region basics, then advanced techniques), or None."""
-    return next((lid for lid in required_lessons(pid) if not lesson_done(state, lid)), None)
+    req = required_lessons(pid)
+    if state["player"].get("track") == "beginner":   # never coded: the Python Bootcamp comes first
+        req = BOOTCAMP + req
+    return next((lid for lid in req if not lesson_done(state, lid)), None)
 
 
 def quest_lock(state, pid):
@@ -217,6 +220,13 @@ def _diff_events(before, after):
 
 
 # ---------- actions ----------
+
+def set_track(state, track: str):
+    """beginner = never coded (the Python Bootcamp becomes required); coder = knows Python basics."""
+    if track not in ("beginner", "coder"):
+        raise ValueError("Unknown track.")
+    state["player"]["track"] = track
+
 
 def set_name(state, name: str):
     state["player"]["name"] = name.strip()[:20] or "Pythonista"
@@ -398,4 +408,5 @@ def view(state, today) -> dict:
         "log": state["log"][-40:],
         "lessons": state.get("lessons", {}),
         "lesson_info": {lid: {"title": l["title"], "before": l["before"]} for lid, l in LESSONS.items()},
+        "bootcamp": BOOTCAMP,
     }

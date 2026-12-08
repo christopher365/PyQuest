@@ -287,3 +287,7 @@ ol.steps li { margin-bottom: 8px; }
 .lesson-row { padding: 5px 0; border-top: 1px solid #3a2f63; font-size: 13px; gap: 8px; }
 .lesson-row button { padding: 3px 7px; font-size: 7px; }
 .card.training h3 + .lesson-row, .sage-row + .lesson-row { margin-top: 8px; }
+.term { border-bottom: 1px dotted var(--gold, #e8c25a); cursor: help; }
+.track-pick { gap: 8px; flex-wrap: wrap; }
+.track-pick button { flex: 1; }
+button.small { font-size: 7px; padding: 6px 8px; margin-left: 6px; }

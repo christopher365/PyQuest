@@ -26,8 +26,9 @@ def F(kind, cells, note, hi=(), ptr=None, mem=None):
     return {"kind": kind, "cells": cells, "note": note, "hi": list(hi), "ptr": ptr or {}, "mem": mem}
 
 
-def choice(q, options, answer, explain, code=None):
-    return {"type": "choice", "q": q, "code": code, "options": options, "answer": answer, "explain": explain}
+def choice(q, options, answer, explain, code=None, hint=None):
+    """`hint` nudges after a wrong first guess; a second wrong guess reveals the answer and the explanation."""
+    return {"type": "choice", "q": q, "code": code, "options": options, "answer": answer, "explain": explain, "hint": hint}
 
 
 def teach(q, model):
@@ -1423,6 +1424,172 @@ LESSONS["math_2"] = {
 }
 
 
+# =====================================================================================================
+# Python Bootcamp: for players who have never coded. Required on the beginner track before the prologue,
+# optional otherwise. One idea per card; every quiz has a hint for a wrong first guess.
+# =====================================================================================================
+
+BOOTCAMP = ["py_1", "py_2", "py_3", "py_4"]
+
+LESSONS["py_1"] = {
+    "title": "Bootcamp 1: Variables, Lists & Loops",
+    "goal": "The building blocks every quest uses. No experience needed.",
+    "pattern": "bootcamp", "before": None,
+    "steps": [
+        read("Variables are labels",
+             "`x = 5` stores the value 5 under the name `x`.\n\n"
+             "`x = x + 1` reads x, adds 1, and stores 6 back in x. `print(x)` shows it on screen.",
+             code="x = 5\nx = x + 1\nprint(x)   # 6"),
+        read("Lists hold many values",
+             "`nums = [4, 8, 15]` is a **list**: values in order.\n\n"
+             "Each spot has an **index**, and counting starts at **0**: `nums[0]` is 4, `nums[2]` is 15. "
+             "`nums[-1]` is always the last one. `len(nums)` is how many there are: 3.",
+             code="nums = [4, 8, 15]\nprint(nums[0], nums[-1], len(nums))   # 4 15 3"),
+        trace("A for loop visits every item", [
+            F("array", [4, 8, 15], "`total = 0` before the loop. Then `for x in nums:` runs the indented line once per item.",
+              mem=M("total", ["0"])),
+            F("array", [4, 8, 15], "First pass: x is 4. `total = total + x` makes total 4.", hi=[0], mem=M("x / total", ["4", "4"])),
+            F("array", [4, 8, 15], "Second pass: x is 8. total becomes 12.", hi=[1], mem=M("x / total", ["8", "12"])),
+            F("array", [4, 8, 15], "Last pass: x is 15. total becomes 27. The list is used up, so the loop stops.", hi=[2],
+              mem=M("x / total", ["15", "27"])),
+        ], intro="Press STEP to watch the loop add up the list."),
+        choice("What does this print?", ["8", "4", "15", "An error"], 0,
+               "Indexes start at 0, so nums[1] is the SECOND item.",
+               code="nums = [4, 8, 15]\nprint(nums[1])", hint="Count positions from 0, not 1."),
+        read("range(n) counts for you",
+             "`for i in range(3):` gives i = 0, then 1, then 2. It stops **before** 3.\n\n"
+             "`for i in range(len(nums)):` walks the positions of a list, so you can use `nums[i]`.",
+             code="for i in range(3):\n    print(i)   # 0, 1, 2"),
+        choice("What does this print?", ["6", "10", "4", "0"], 0,
+               "range(4) is 0, 1, 2, 3, and 0 + 1 + 2 + 3 = 6.",
+               code="total = 0\nfor i in range(4):\n    total = total + i\nprint(total)",
+               hint="range(4) stops before 4. Write the numbers down, then add them."),
+        choice("nums = [5, 6, 7]. Which gets the last item?", ["nums[-1]", "nums[3]", "nums.last", "nums[len(nums)]"], 0,
+               "-1 counts from the end. nums[3] would crash: with 3 items the indexes are 0, 1, 2.",
+               hint="With 3 items, what's the biggest index that exists?"),
+        teach("What does `for x in nums:` do?",
+              "It runs the indented code once for each item in nums, with x set to that item each time."),
+    ],
+}
+
+LESSONS["py_2"] = {
+    "title": "Bootcamp 2: If, Functions & Return",
+    "goal": "Make decisions and package code into reusable recipes.",
+    "pattern": "bootcamp", "before": None,
+    "steps": [
+        read("if makes decisions",
+             "`if x > 10:` runs the indented lines only when the condition is true. `else:` covers the other case.\n\n"
+             "`==` **compares** (is it equal?). A single `=` **stores** a value. Mixing them up is the #1 beginner bug.",
+             code='if x > 10:\n    print("big")\nelse:\n    print("small")'),
+        read("Indentation matters",
+             "Python uses 4 spaces of indentation to show what's **inside** an if, a loop or a function. "
+             "Lines that line up belong together."),
+        read("Functions are recipes",
+             "`def double(n):` defines a recipe named double that takes an input n.\n\n"
+             "`return n * 2` hands a value **back**. `double(4)` gives 8.",
+             code="def double(n):\n    return n * 2\n\nprint(double(4))   # 8"),
+        trace("What happens when you call is_even(7)", [
+            F("array", [7], "Python jumps into the function with n = 7.", mem=M("n", ["7"])),
+            F("array", [7], "`n % 2` is the remainder after dividing by 2: 7 % 2 is 1.", mem=M("n / n % 2", ["7", "1"])),
+            F("array", [7], "`1 == 0` is False, so the function returns False and jumps back to where it was called.",
+              mem=M("returns", ["False"])),
+        ], intro="def is_even(n):  return n % 2 == 0"),
+        choice("What does this print?", ["True", "False", "0", "2"], 0, "4 % 2 is 0 (no remainder), and 0 == 0 is True.",
+               code="x = 4\nprint(x % 2 == 0)", hint="% gives the remainder. What's left over when you split 4 into 2s?"),
+        choice("What does this print?", ["big small", "small big", "big big", "small small"], 0,
+               "f(5): 5 > 3, so it returns 'big' right away. f(2) skips the if and returns 'small'.",
+               code='def f(n):\n    if n > 3:\n        return "big"\n    return "small"\n\nprint(f(5), f(2))',
+               hint="A return ends the function immediately. Try f(5) first, then f(2)."),
+        read("return, not print",
+             "`print` only shows text on the screen. `return` hands the value back to whoever called the function.\n\n"
+             "**LeetCode checks what you return.** Printing the answer doesn't count."),
+        choice("LeetCode wants your function to give back True. The last line should be:",
+               ["return True", "print(True)", "answer = True", "True"], 0,
+               "LeetCode calls your function and checks the value it returns.",
+               hint="Which one hands the value back to the caller?"),
+        teach("What's the difference between print and return?",
+              "print only shows something on the screen; return ends the function and hands a value back to the "
+              "code that called it. LeetCode only sees what you return."),
+    ],
+}
+
+LESSONS["py_3"] = {
+    "title": "Bootcamp 3: Sets & Dicts",
+    "goal": "Two tools that make code fast: remember things and look them up instantly.",
+    "pattern": "bootcamp", "before": None,
+    "steps": [
+        read("A set: a bag with no repeats",
+             "`seen = set()` makes an empty set. `seen.add(3)` puts 3 in. Adding 3 again does nothing.\n\n"
+             "`3 in seen` asks \"is 3 in here?\" and answers instantly, even with a million items.",
+             code="seen = set()\nseen.add(3)\nprint(3 in seen, 9 in seen)   # True False"),
+        read("A dict: a lookup table",
+             "A **dict** maps a **key** to a **value**, like a contact list maps names to numbers.\n\n"
+             "`ages = {\"ana\": 19}`. `ages[\"ana\"]` gives 19. `ages[\"bo\"] = 20` adds a new entry. "
+             "`\"bo\" in ages` checks the keys.",
+             code='ages = {"ana": 19}\nages["bo"] = 20\nprint(ages["ana"], "bo" in ages)   # 19 True'),
+        trace('Counting letters in "aba" with a dict', [
+            F("array", list("aba"), "`counts = {}`: empty to start.", mem=M("counts", ["{}"])),
+            F("array", list("aba"), "'a': not there yet, so `counts.get('a', 0)` is 0. Store 0 + 1.", hi=[0],
+              mem=M("counts", ["{'a': 1}"])),
+            F("array", list("aba"), "'b': new too. Store 1.", hi=[1], mem=M("counts", ["{'a': 1, 'b': 1}"])),
+            F("array", list("aba"), "'a' again: get gives 1, so store 2. One pass, and every count is ready.", hi=[2],
+              mem=M("counts", ["{'a': 2, 'b': 1}"])),
+        ], intro="counts[ch] = counts.get(ch, 0) + 1"),
+        choice("What does this print?", ["3", "4", "2", "{1, 2, 3}"], 0, "The set keeps one copy of each: {1, 2, 3}, so 3 items.",
+               code="s = set([1, 2, 2, 3])\nprint(len(s))", hint="A set throws away repeats. How many DIFFERENT numbers are there?"),
+        choice("What does this print?", ["2", "1", "3", "0"], 0,
+               "'n' shows up twice in banana, so its count ends at 2.",
+               code='counts = {}\nfor ch in "banana":\n    counts[ch] = counts.get(ch, 0) + 1\nprint(counts["n"])',
+               hint="Count the n's in banana."),
+        choice("Which checks whether 7 is a key in the dict d?", ["7 in d", "d.has(7)", "d[7] == True", "7 == d"], 0,
+               "`in` works on sets, dicts and lists. On a dict it checks the keys, instantly.",
+               hint="It's the same word you used to check a set."),
+        teach("When would you use a set instead of a list?",
+              "When you need to check quickly whether you've seen something, or remove repeats. Checking a set is "
+              "instant; checking a list means looking through every item."),
+    ],
+}
+
+LESSONS["py_4"] = {
+    "title": "Bootcamp 4: Your First LeetCode Answer",
+    "goal": "Decode LeetCode's code template and know exactly where your code goes.",
+    "pattern": "bootcamp", "before": None,
+    "steps": [
+        read("What LeetCode hands you",
+             "Every problem opens with a template like this. You fill in the body.\n\n"
+             "`class Solution:` is just a wrapper. **Ignore `self`**; it's a Python detail you don't need yet.",
+             code="class Solution:\n    def hasNegative(self, nums: List[int]) -> bool:\n        # your code goes here"),
+        read("Read the labels",
+             "`nums: List[int]` means your input, nums, is a list of whole numbers.\n\n"
+             "`-> bool` means you must **return** True or False. `-> int` would mean a whole number, `-> List[int]` a list."),
+        trace("A full answer: does nums have a negative number?", [
+            F("array", [3, -1, 4], "`for x in nums:` x is 3. `if x < 0:` no.", hi=[0]),
+            F("array", [3, -1, 4], "x is -1. It's below 0, so `return True` ends the function right here.", hi=[1],
+              mem=M("returns", ["True"])),
+            F("array", [3, 1, 4], "With [3, 1, 4] the loop finds nothing, finishes, and the line after it runs: `return False`.",
+              mem=M("returns", ["False"])),
+        ], intro="for x in nums:\n    if x < 0:\n        return True\nreturn False"),
+        choice("What does this print?", ["False", "True", "None", "An error"], 0,
+               "No item is below 0, so the loop ends and `return False` runs.",
+               code="class Solution:\n    def hasNegative(self, nums: list[int]) -> bool:\n        for x in nums:\n            if x < 0:\n"
+                    "                return True\n        return False\n\nprint(Solution().hasNegative([3, 1, 4]))",
+               hint="Does the if ever fire? If not, which line runs after the loop?"),
+        choice("A template ends with `-> int`. What must your code return?", ["A whole number", "True or False", "A list",
+                                                                            "Nothing, just print it"], 0,
+               "The arrow tells you the type of the answer.", hint="int is short for integer."),
+        read("Run, Submit, repeat",
+             "Press **Run** to try LeetCode's examples. When they pass, press **Submit** to test on hidden, much bigger inputs.\n\n"
+             "**Time Limit Exceeded** means your idea is right but too slow. That's what the next lesson, Big-O, is about."),
+        choice("Your code passes the examples, but Submit says Time Limit Exceeded. That means:",
+               ["It's correct but too slow on big inputs", "Your syntax is wrong", "LeetCode is broken"], 0,
+               "Slow-but-correct is a great first step. Then you make it fast.", hint="Read the message: it's about time."),
+        teach("In your own words: what goes inside a LeetCode method?",
+              "Code that uses the inputs, like nums, to work out the answer and then RETURNS it, in the type the "
+              "arrow says. Printing doesn't count."),
+    ],
+}
+
+
 # ---------- metadata: which region each lesson belongs to, and which quest it must come before ----------
 from curriculum import PATTERNS as _PATTERNS, PROBLEMS as _PROBLEMS, PROBLEM_BY_ID as _PROBLEM_BY_ID  # noqa: E402
 
@@ -1446,3 +1613,34 @@ def required_lessons(pid: int) -> list[str]:
     pat = _PROBLEM_BY_ID[pid]["pattern"]
     at = _ORDER[pat].index(pid)
     return ["prologue"] + [lid for lid in region_lessons(pat) if _ORDER[pat].index(LESSONS[lid]["before"]) <= at]
+
+
+def bite_size(steps: list, per: int = 2) -> list:
+    """Split long bullet-list cards into one-idea-at-a-time cards (at most `per` bullets each).
+
+    Built for short attention spans: a wall of six techniques becomes three quick cards. Example code goes
+    on the card whose bullets share the most words with it.
+    """
+    import re
+    out = []
+    for s in steps:
+        lines = s.get("text", "").split("\n") if s["type"] == "read" else []
+        idx = [i for i, ln in enumerate(lines) if ln.startswith("- ")]
+        if (len(idx) <= per + 1 or idx != list(range(idx[0], idx[-1] + 1))
+                or sum(len(lines[i].split()) for i in idx) < 60):   # short lists (like a ladder) read best whole
+            out.append(s)
+            continue
+        head = "\n".join(lines[:idx[0]]).strip()
+        tail = "\n".join(lines[idx[-1] + 1:]).strip()
+        chunks = [[lines[i] for i in idx[k:k + per]] for k in range(0, len(idx), per)]
+        words = lambda t: set(re.findall(r"[A-Za-z_]{3,}", t.lower()))
+        home = (max(range(len(chunks)), key=lambda k: len(words("\n".join(chunks[k])) & words(s["code"])))
+                if s.get("code") else None)
+        for k, c in enumerate(chunks):
+            text = "\n".join(c)
+            if k == 0 and head:
+                text = head + "\n\n" + text
+            if k == len(chunks) - 1 and tail:
+                text += "\n\n" + tail
+            out.append(read(f"{s['title']} ({k + 1}/{len(chunks)})", text, s["code"] if k == home else None))
+    return out

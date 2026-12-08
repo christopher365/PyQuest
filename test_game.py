@@ -174,7 +174,7 @@ def test_every_quest_gets_taught_before_it_and_advanced_lessons_cover_every_regi
     from curriculum import PROBLEM_BY_ID
     from lessons import LESSONS, region_lessons, required_lessons
     for lid, lesson in LESSONS.items():
-        if lid != "prologue":
+        if lesson["before"] is not None:
             assert PROBLEM_BY_ID[lesson["before"]]["pattern"] == lesson["pattern"], lid
     for p in PATTERNS:
         assert len(region_lessons(p["id"])) >= 2, p["id"]          # basics plus advanced techniques
@@ -190,3 +190,39 @@ def test_lesson_titles_fit_the_pixel_font():
     for lid, lesson in LESSONS.items():
         for t in [lesson["title"]] + [s.get("title", "") for s in lesson["steps"]]:
             assert t.isascii(), (lid, t)
+
+
+def test_beginners_take_the_python_bootcamp_first():
+    from lessons import BOOTCAMP
+    s = game.new_state()
+    game.set_track(s, "beginner")
+    assert game.lesson_needed(s, 217) == BOOTCAMP[0]
+    for lid in BOOTCAMP:
+        assert game.quest_lock(s, 217) == "lesson"
+        game.complete_lesson(s, lid, D0, 3, 3)
+    assert game.lesson_needed(s, 217) == "prologue"     # then Big-O, then the region
+    coder = game.new_state()
+    game.set_track(coder, "coder")
+    assert game.lesson_needed(coder, 217) == "prologue"  # bootcamp is optional for coders
+    with pytest.raises(ValueError):
+        game.set_track(s, "wizard")
+
+
+def test_bootcamp_quizzes_all_have_hints():
+    from lessons import BOOTCAMP, LESSONS
+    for lid in BOOTCAMP:
+        for st in LESSONS[lid]["steps"]:
+            if st["type"] == "choice":
+                assert st["hint"], (lid, st["q"])
+
+
+def test_long_cards_are_split_into_bite_size_pieces():
+    from lessons import LESSONS, bite_size
+    for lid, lesson in LESSONS.items():
+        steps = bite_size(lesson["steps"])
+        codes = [s["code"] for s in lesson["steps"] if s["type"] == "read" and s.get("code")]
+        assert [s["code"] for s in steps if s["type"] == "read" and s.get("code")] == codes, lid  # no code lost
+        for s in steps:
+            if s["type"] == "read":
+                bullets = [ln for ln in s["text"].split("\n") if ln.startswith("- ")]
+                assert len(bullets) <= 3 or sum(len(b.split()) for b in bullets) < 60, (lid, s["title"])
