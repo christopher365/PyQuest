@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PyQuest</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header id="hud">
+    <div class="hud-left">
+      <span id="hud-name" class="pix">...</span>
+      <span class="pix lv">LV <b id="hud-level">1</b></span>
+      <div class="xpbar" title="Experience"><div id="xp-fill"></div><span id="xp-text">0 / 50 XP</span></div>
+    </div>
+    <div class="hud-right">
+      <button class="chip" id="chip-streak" title="Days in a row with progress">STREAK <b id="hud-streak">0</b></button>
+      <button class="chip" id="chip-solved" title="Progress map">SOLVED <b id="hud-solved">0/150</b></button>
+      <button class="chip alert" id="chip-due" title="Pattern reviews due (Ambushes)">AMBUSH <b id="hud-due">0</b></button>
+      <button class="chip" id="chip-book" title="Python Spellbook (B)">SPELLBOOK</button>
+      <button class="chip icon" id="chip-help" title="How to play (?)">?</button>
+      <button class="chip icon" id="chip-mute" title="Sound on/off">♪</button>
+    </div>
+  </header>
+
+  <main>
+    <section id="world-wrap">
+      <canvas id="world" width="384" height="216"></canvas>
+      <div id="tooltip" class="hidden"></div>
+      <div id="floaters"></div>
+      <div id="banner" class="hidden"></div>
+      <div id="oracle-status"></div>
+    </section>
+    <aside id="panel"></aside>
+  </main>
+
+  <div id="modal" class="hidden"><div class="box" id="modal-box"></div></div>
+  <div id="toast" class="hidden"></div>
+
+  <script src="/static/sprites.js"></script>
+  <script src="/static/audio.js"></script>
+  <script src="/static/world.js"></script>
+  <script src="/static/ui.js"></script>
+</body>
+</html>
